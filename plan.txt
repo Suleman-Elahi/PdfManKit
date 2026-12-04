@@ -1,0 +1,149 @@
+Avoiding AGPL/GPL completely is a very smart move if you want the freedom to
+commercialize later without legal headaches. You can build the entire stack
+using only MIT, Apache-2.0, and BSD-3-Clause components.
+
+If you want to build from scratch rather than gluing pre-made SaaS wrappers
+together, Rust compiled to WebAssembly (wasm-pack) is by far the cleanest place
+to start, paired with PDFium or QPDF (C++ compiled to WASM) where you need
+decades of edge-case battle-testing.
+
+1. Your 100% Permissive Stack (No GPL / No AGPL)
+
+Every single component below allows closed-source commercial use and SaaS
+distribution:
+
+Core PDF Manipulation & Generation (Pure Rust → WASM)
+
+  - lopdf (MIT): Your workhorse for parsing and modifying the PDF object tree.
+    Use it to build merge, split, rotate, extract pages, edit metadata, modify
+    form dictionaries, redact/delete objects, and manipulate raw page content
+    streams.
+  - krilla / pdf-writer (MIT OR Apache-2.0): Best for creating new PDFs from
+    scratch, drawing vector shapes/watermarks, embedding TrueType/OpenType fonts
+    with automatic font subsetting, and generating validated PDF/A files.
+  - hayro (hayro, hayro-syntax, hayro-svg) (MIT OR Apache-2.0): A pure-Rust PDF
+    parser, rasterizer, and PDF-to-SVG converter. Great for lightweight
+    read-only parsing and rendering, though still newer than PDFium for
+    obscure/broken PDFs.
+
+Battle-Tested C++ Engines (C++ → Emscripten WASM)
+
+  - PDFium (BSD-3-Clause): Google Chrome’s PDF engine. All of its bundled
+    sub-libraries (FreeType under FTL, OpenJPEG under BSD-2, LittleCMS under
+    MIT, libjpeg-turbo under IJG/BSD-3, zlib) are permissive. Use this when you
+    need 100% accurate rendering, AcroForm filling, flattening, and complex text
+    coordinate extraction.
+  - QPDF (Apache-2.0): The gold standard for structural PDF operations: AES-256
+    encryption/decryption, linearization (fast web view), repairing broken
+    cross-reference tables, and compressing object streams.
+  - Tesseract (Apache-2.0): For in-browser OCR (tesseract.js or compiling
+    Tesseract C++ directly with Emscripten).
+  - PDF.js (Apache-2.0): Pure JS fallback for rendering/viewing if you don't
+    want to compile PDFium right away. (Note: if you bundle its optional
+    standard fonts, use the BSD-3-Clause Foxit fonts rather than GPL Liberation
+    fonts).
+
+2. How to Build "Ghostscript Features" From Scratch (Compression & Flattening)
+
+Ghostscript is mostly used for PDF Compression and PDF/A. Without Ghostscript,
+you build compression yourself in ~150 lines of Rust/JS—and you often get better
+control:
+
+1.  Structural Compression (Zero quality loss):
+      - Use lopdf (doc.compress()) or QPDF (--object-streams=generate) to
+        zlib-compress uncompressed streams, pack indirect objects into PDF 1.5+
+        Object Streams, and strip unreferenced/deleted objects and bloated XML
+        metadata.
+2.  Image Downsampling & Re-encoding (Where 90% of file size lives):
+      - Iterate over every page's /Resources -> /XObject dictionary looking for
+        /Subtype /Image.
+      - Extract the raw image bytes, decode them, and check dimensions vs.
+        physical page size (DPI).
+      - If DPI > target (e.g., 150 DPI), resize and re-encode as JPEG (using
+        Rust's image + jpeg-encoder crates, or passing the raw pixels back to
+        the browser's OffscreenCanvas.convertToBlob({ type: 'image/jpeg',
+        quality: 0.75 })).
+      - Swap the XObject stream bytes and update /Width, /Height, /Filter
+        [/DCTDecode], and /Length.
+3.  Flattening Forms/Annotations:
+      - Render annotations/form appearances directly into the page's content
+        stream (or rasterize via PDFium) and remove the /Annots and /AcroForm
+        entries.
+
+3. Exactly Where to Start (Day 1 to Working Prototype)
+
+Don't try to compile massive C++ toolchains on Day 1 or you'll burn out fighting
+Emscripten flags. Start with Rust + wasm-pack + TypeScript, then add C++ WASM
+modules later as you need them.
+
+Step 1: Set up the Rust → WASM Core (Day 1)
+
+Install Rust and wasm-pack, then create your core engine crate:
+
+cargo new --lib pdf-engine
+cd pdf-engine
+
+In Cargo.toml:
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+lopdf = { version = "0.36", features = ["nom_parser"] } # MIT
+flate2 = "1.0" # MIT/Apache-2.0
+
+(Check crates.io for the latest lopdf version—it is actively maintained).
+
+Step 2: Build Your First 2 Operations & Worker Pipeline (Days 2–3)
+
+Write your first pure-Rust functions (merge_pdfs, split_pdf, get_metadata)
+taking &[u8] (which maps from JS Uint8Array) and returning Result<Vec<u8>,
+JsValue>. Compile with:
+
+wasm-pack build --target web
+
+Set up a Vite + TypeScript frontend and put the WASM module inside a Web Worker
+immediately. Never run PDF parsing on the browser's main UI thread—design your
+message protocol ({ id, action, fileBuffer, options } → { id, resultBuffer })
+from the very beginning.
+
+Step 3: Add Accurate Rendering & Viewing (Week 2)
+
+Once your Rust core handles split/merge/rotate/metadata cleanly, add rendering:
+
+  - Fastest start: Use pdfjs-dist (Apache-2.0) on the frontend to render pages
+    to <canvas> and extract text bounding boxes.
+  - Best long-term WASM path: Compile PDFium (BSD-3-Clause) to WASM using
+    existing open-source Emscripten build scripts (like
+    toeverything/pdfium-builder on GitHub) and talk to it from Rust using
+    pdfium-render (MIT/Apache-2.0) or direct JS bindings. This gives you
+    Chrome-grade rendering, form editing, and thumbnail generation.
+
+Step 4: Add Encryption, Compression & OCR (Weeks 3–4)
+
+  - Encryption / Repair / Linearization: Compile QPDF (Apache-2.0) with
+    Emscripten (emcmake cmake) into a standalone qpdf.wasm worker so you get
+    rock-solid AES-256 encryption and linearization.
+  - Compression: Implement the image-downsampling + stream-cleanup pipeline in
+    your lopdf Rust crate.
+  - OCR: Render scanned pages to a bitmap buffer via PDFium/PDF.js, pass the
+    buffer to a Tesseract (Apache-2.0) Web Worker, and use lopdf or krilla to
+    write the recognized words onto the PDF using text rendering mode 3 Tr
+    (invisible selectable text behind/over the image).
+
+4. Two Essential Safeguards for Your Project
+
+1.  Automate License Auditing (cargo-deny): Even when using MIT libraries, a
+    sub-dependency could theoretically pull in something unexpected (for
+    example, some community wrappers around lopdf are GPL-3.0 even though lopdf
+    itself is MIT). Install cargo-deny and configure deny.toml to whitelist only
+    MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, and Zlib. Your CI will
+    fail immediately if a GPL/AGPL crate ever sneaks in.
+2.  Ship a THIRD_PARTY_LICENSES Page: Permissive licenses aren't "zero
+    requirements"—they require attribution. Keep an /about/licenses route in
+    your web app listing the copyright notices for PDFium, QPDF, Tesseract, and
+    your Rust crates, and ensure you don't use any contributor's name (like
+    Google or PDFium authors) to endorse your product (the 3rd clause of
+    BSD-3-Clause).

@@ -1,0 +1,26 @@
+[package]
+name = "pdfmankit-wasm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "100% permissive Rust + WebAssembly PDF manipulation engine for PdfManKit"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-wasm-bindgen = "0.6"
+lopdf = { version = "0.48", default-features = false, features = ["wasm_js"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+console_error_panic_hook = "0.1"
+
+[dev-dependencies]
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Os", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

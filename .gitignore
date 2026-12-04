@@ -1,0 +1,28 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Generated wasm-pack output (rebuilt via wasm-pack build)
+/web/src/wasm-pkg/
+
+# Node / pnpm / Vite build outputs & caches
+node_modules/
+/web/dist/
+/web/.vite/
+*.tsbuildinfo
+
+# Logs & local environment files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.env
+.env.local
+.env.*.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
