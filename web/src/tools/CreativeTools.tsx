@@ -40,7 +40,7 @@ export function CreativeTools({
 
   // Text / PDF to Handwriting state
   const [textInput, setTextInput] = useState(
-    `PdfManKit Study Notes — December 2026\n\nEvery letter on this page is rendered as smooth cubic Bezier vector strokes directly inside our Rust WebAssembly engine.\n\nKey highlights:\n- 100% permissive MIT & Apache-2.0 stack\n- Zero GPL, AGPL, or Ghostscript dependencies\n- Realistic human slant, wobble, and ruled notebook margins\n\nEdit this text or switch styles to preview live!`
+    `PdfManKit Study Notes — December 2026\n\nEvery letter on this page is drawn as smooth handwritten strokes, right in your browser.\n\nKey highlights:\n- Everything runs on your device\n- No uploads, no accounts, no watermarks\n- Realistic human slant, wobble, and ruled notebook margins\n\nEdit this text or switch styles to preview live!`
   );
   const [hwStyle, setHwStyle] = useState<'casual_cursive' | 'neat_print' | 'architect'>('casual_cursive');
   const [paperStyle, setPaperStyle] = useState<'ruled' | 'grid' | 'dotted' | 'cream' | 'plain'>('ruled');
@@ -535,7 +535,7 @@ export function CreativeTools({
 
           {toolId !== 'thumbmark-maker' && (
             <Button
-              label={busy ? 'Rendering in WebAssembly...' : 'Generate Handwritten PDF'}
+              label={busy ? 'Rendering...' : 'Generate Handwritten PDF'}
               variant="primary"
               size="md"
               width="100%"
@@ -555,7 +555,7 @@ export function CreativeTools({
           <div className="space-y-4">
             <div className="rounded-xl bg-surface border border-border p-6 flex flex-col items-center justify-center gap-3">
               <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
-                Live WASM Procedural Thumbmark Preview
+                Live Procedural Thumbmark Preview
               </p>
               <div className="w-60 h-72 rounded-2xl border border-border bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:10px_10px] flex items-center justify-center p-4">
                 {tmPngUrl ? (

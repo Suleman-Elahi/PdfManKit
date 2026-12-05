@@ -7,6 +7,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { ClickableCard } from '@astryxdesign/core/ClickableCard';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Heading } from '@astryxdesign/core/Heading';
+import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -17,12 +18,12 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Download,
+  Heart,
   Lock,
   Monitor,
   Moon,
   PenLine,
   Search,
-  ShieldCheck,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -30,11 +31,18 @@ import { defaultThemeSlug, themes } from './astryx-themes';
 import { CATEGORY_META, TOOLS } from './toolsRegistry';
 import type { OutputArtifact, ToolCategory, ToolId, UploadedFile } from './types';
 import { ToolIcon } from './components/IconMap';
-import { LicensesModal } from './components/LicensesModal';
 import { OrganizeTools } from './tools/OrganizeTools';
 import { EditAndStampTools } from './tools/EditAndStampTools';
 import { CreativeTools } from './tools/CreativeTools';
+import { OxideTools } from './tools/OxideTools';
+import { AiChatTool } from './tools/AiChatTool';
+import { WebRtcShareTool } from './tools/WebRtcShareTool';
+import { LiteParseTool } from './tools/LiteParseTool';
 import { downloadBytes, formatBytes, pdfEngine } from './worker/client';
+import { OverviewPage } from './pages/OverviewPage';
+import { PrivacyPage } from './pages/PrivacyPage';
+import { TermsPage } from './pages/TermsPage';
+import { SITE, type AppPage } from './site';
 
 const ORGANIZE_IDS = new Set<ToolId>([
   'merge',
@@ -59,13 +67,30 @@ const CREATIVE_IDS = new Set<ToolId>([
   'handwriting-to-pdf',
 ]);
 
+const OXIDE_IDS = new Set<ToolId>([
+  'protect-pdf',
+  'unlock-pdf',
+  'pdf-to-markdown',
+  'markup-to-pdf',
+  'office-converter',
+  'split-bookmarks',
+  'search-extract',
+  'compliance-check',
+]);
+
+function readPageFromHash(): AppPage {
+  const raw = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+  if (raw === 'privacy' || raw === 'terms' || raw === 'studio') return raw;
+  return 'overview';
+}
+
 export function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>('light');
+  const [page, setPage] = useState<AppPage>(readPageFromHash);
   const [activeToolId, setActiveToolId] = useState<ToolId | null>(null);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<ToolCategory | 'all'>('all');
-  const [licensesOpen, setLicensesOpen] = useState(false);
-  const [wasmReady, setWasmReady] = useState<{ version: string; features: number } | null>(null);
+  const [engineReady, setEngineReady] = useState<{ version: string; features: number } | null>(null);
   const [output, setOutput] = useState<OutputArtifact | null>(null);
   const [carriedFile, setCarriedFile] = useState<UploadedFile | null>(null);
   const [chainTarget, setChainTarget] = useState<ToolId>('compress');
@@ -73,9 +98,22 @@ export function App() {
   useEffect(() => {
     pdfEngine
       .engineInfo()
-      .then((info) => setWasmReady({ version: info.version, features: info.features }))
+      .then((info) => setEngineReady({ version: info.version, features: info.features }))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const onHashChange = () => setPage(readPageFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigate = (next: AppPage) => {
+    setPage(next);
+    const target = `#/${next}`;
+    if (window.location.hash !== target) window.location.hash = target;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const activeTool = useMemo(
     () => TOOLS.find((t) => t.id === activeToolId) ?? null,
@@ -107,7 +145,12 @@ export function App() {
 
   const chainOptions = useMemo(
     () =>
-      TOOLS.filter((t) => t.id !== activeTool?.id && t.id !== 'text-to-handwriting').map((t) => ({
+      TOOLS.filter(
+        (t) =>
+          t.id !== activeTool?.id &&
+          t.id !== 'text-to-handwriting' &&
+          t.id !== 'markup-to-pdf'
+      ).map((t) => ({
         value: t.id,
         label: `Send to ${t.name}`,
       })),
@@ -118,7 +161,7 @@ export function App() {
     setActiveToolId(id);
     setOutput(null);
     setCarriedFile(carry ?? null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigate('studio');
   };
 
   const handleChainOutput = async () => {
@@ -136,6 +179,12 @@ export function App() {
     });
   };
 
+  const browseCategory = (category: ToolCategory) => {
+    setCategoryFilter(category);
+    setActiveToolId(null);
+    navigate('studio');
+  };
+
   return (
     <Theme theme={themes[defaultThemeSlug]} mode={themeMode}>
       <div className="min-h-screen flex flex-col bg-body text-primary">
@@ -144,7 +193,7 @@ export function App() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
             <button
               type="button"
-              onClick={() => openTool(null)}
+              onClick={() => navigate('overview')}
               className="flex items-center gap-3 text-left group cursor-pointer"
             >
               <div className="w-9 h-9 rounded-md bg-accent-bg text-on-accent flex items-center justify-center font-bold text-sm tracking-tight shadow-sm group-hover:scale-105 transition-transform">
@@ -153,32 +202,44 @@ export function App() {
               <VStack gap={0}>
                 <HStack gap={2} vAlign="center">
                   <Text weight="bold" size="base">
-                    PdfManKit
+                    {SITE.name}
                   </Text>
                   <span className="hidden sm:inline-flex">
-                    <Badge
-                      variant="neutral"
-                      label={`WASM v${wasmReady?.version ?? '0.1.0'}`}
-                    />
+                    <Badge variant="neutral" label={`v${engineReady?.version ?? '0.1.0'}`} />
                   </span>
                 </HStack>
                 <span className="hidden sm:block">
                   <Text type="supporting" size="xsm" color="secondary">
-                    100% Local Rust + WebAssembly PDF Toolkit · Astryx UI · Zero GPL/AGPL
+                    Private PDF tools · In your browser · No uploads
                   </Text>
                 </span>
               </VStack>
             </button>
 
             <HStack gap={2} vAlign="center">
+              <HStack gap={1} vAlign="center" className="hidden md:flex">
+                <Button
+                  label="Overview"
+                  variant={page === 'overview' ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => navigate('overview')}
+                />
+                <Button
+                  label="Studio"
+                  variant={page === 'studio' ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => navigate('studio')}
+                />
+              </HStack>
+
               <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-full bg-muted border border-border">
                 <StatusDot
-                  variant={wasmReady ? 'success' : 'warning'}
-                  label={wasmReady ? 'Rust WASM Active' : 'Loading WASM'}
-                  isPulsing={!wasmReady}
+                  variant={engineReady ? 'success' : 'warning'}
+                  label={engineReady ? 'Engine ready' : 'Starting engine'}
+                  isPulsing={!engineReady}
                 />
                 <Text size="xsm" weight="medium" color="secondary">
-                  {wasmReady ? 'Rust WASM Active' : 'Loading WASM...'}
+                  {engineReady ? 'Engine ready' : 'Starting engine...'}
                 </Text>
               </div>
 
@@ -207,21 +268,24 @@ export function App() {
                   icon={<Monitor className="w-3.5 h-3.5" />}
                 />
               </SegmentedControl>
-
-              <Button
-                label="Licenses"
-                variant="secondary"
-                size="sm"
-                icon={<ShieldCheck className="w-3.5 h-3.5" />}
-                onClick={() => setLicensesOpen(true)}
-              />
             </HStack>
           </div>
         </header>
 
         {/* Main Workspace */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          {!activeTool ? (
+          {page === 'overview' ? (
+            <OverviewPage
+              onOpenTool={(id) => openTool(id)}
+              onOpenStudio={() => navigate('studio')}
+              onBrowseCategory={browseCategory}
+              onNavigate={navigate}
+            />
+          ) : page === 'privacy' ? (
+            <PrivacyPage onNavigate={navigate} />
+          ) : page === 'terms' ? (
+            <TermsPage onNavigate={navigate} />
+          ) : !activeTool ? (
             <VStack gap={6}>
               {/* Hero Card */}
               <Card padding={6} elevation="low">
@@ -230,18 +294,21 @@ export function App() {
                     <Badge
                       variant="green"
                       icon={<Lock className="w-3 h-3" />}
-                      label="100% Client-Side WebAssembly"
+                      label="100% in your browser"
                     />
-                    <Badge variant="neutral" label="No Server Uploads" />
-                    <Badge variant="blue" label="Zero Ghostscript or GPL" />
+                    <Badge variant="neutral" label="No uploads" />
+                    <Badge variant="blue" label="Works offline" />
                   </HStack>
 
                   <Heading level={1} type="display-3">
-                    Every PDF tool you need, built from scratch in Rust &amp; WebAssembly.
+                    Every PDF tool you need, right in your browser.
                   </Heading>
 
                   <Text type="body" color="secondary">
-                    Edit existing PDF text directly on the page, place and drag text, shapes, or images freely, merge, compress, inspect byte structure, redact streams, sign, fill AcroForms, stamp Bates numbers, generate vector handwriting, and craft thumbmarks inside a dedicated browser Web Worker.
+                    Edit existing PDF text directly on the page, place and drag text, shapes,
+                    or images freely, merge, compress, inspect file structure, redact hidden
+                    content, sign, fill forms, stamp Bates numbers, generate handwriting, and
+                    craft thumbmarks. Everything happens on your device.
                   </Text>
 
                   <HStack gap={2} wrap="wrap" paddingBlockStart={1}>
@@ -302,7 +369,7 @@ export function App() {
                     size="sm"
                     value={search}
                     onChange={setSearch}
-                    placeholder="Search 28 PDF tools..."
+                    placeholder={`Search ${TOOLS.length} PDF tools...`}
                     startIcon={<Search className="w-4 h-4" />}
                     hasClear
                     width="100%"
@@ -450,7 +517,43 @@ export function App() {
               )}
 
               {/* Render Active Tool Panel */}
-              {ORGANIZE_IDS.has(activeTool.id) ? (
+              {activeTool.id === 'ai-chat' ? (
+                <AiChatTool
+                  key={activeTool.id}
+                  toolId={activeTool.id}
+                  initialFile={carriedFile}
+                  onOutputReady={setOutput}
+                  onSwitchTool={openTool}
+                  output={output}
+                />
+              ) : activeTool.id === 'webrtc-share' ? (
+                <WebRtcShareTool
+                  key={activeTool.id}
+                  toolId={activeTool.id}
+                  initialFile={carriedFile}
+                  onOutputReady={setOutput}
+                  onSwitchTool={openTool}
+                  output={output}
+                />
+              ) : activeTool.id === 'liteparse-ocr' ? (
+                <LiteParseTool
+                  key={activeTool.id}
+                  toolId={activeTool.id}
+                  initialFile={carriedFile}
+                  onOutputReady={setOutput}
+                  onSwitchTool={openTool}
+                  output={output}
+                />
+              ) : OXIDE_IDS.has(activeTool.id) ? (
+                <OxideTools
+                  key={activeTool.id}
+                  toolId={activeTool.id}
+                  initialFile={carriedFile}
+                  onOutputReady={setOutput}
+                  onSwitchTool={openTool}
+                  output={output}
+                />
+              ) : ORGANIZE_IDS.has(activeTool.id) ? (
                 <OrganizeTools
                   key={activeTool.id}
                   toolId={activeTool.id}
@@ -484,20 +587,41 @@ export function App() {
 
         {/* Footer */}
         <footer className="border-t border-border bg-surface mt-10">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-            <Text type="supporting" size="xsm" color="secondary">
-              PdfManKit — Built from scratch with Rust + WebAssembly (MIT) and Astryx UI (MIT). Zero server uploads.
-            </Text>
-            <Button
-              label="View Third-Party Permissive Licenses"
-              variant="ghost"
-              size="sm"
-              onClick={() => setLicensesOpen(true)}
-            />
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <Text type="supporting" size="xsm" color="secondary">
+                © 2026 {SITE.name}
+              </Text>
+              <Link
+                href={SITE.donateUrl}
+                isExternalLink
+                type="supporting"
+                size="xsm"
+                tooltip="Support PdfManKit"
+              >
+                <HStack gap={1} vAlign="center">
+                  <Heart className="w-3.5 h-3.5" />
+                  Donate
+                </HStack>
+              </Link>
+              <Link onClick={() => navigate('privacy')} type="supporting" size="xsm">
+                Privacy Policy
+              </Link>
+              <Link onClick={() => navigate('terms')} type="supporting" size="xsm">
+                Terms of Service
+              </Link>
+            </HStack>
+
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <Link onClick={() => navigate('overview')} type="supporting" size="xsm">
+                Overview
+              </Link>
+              <Link onClick={() => navigate('studio')} type="supporting" size="xsm">
+                Studio
+              </Link>
+            </HStack>
           </div>
         </footer>
-
-        <LicensesModal open={licensesOpen} onClose={() => setLicensesOpen(false)} />
       </div>
     </Theme>
   );

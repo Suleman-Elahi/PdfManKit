@@ -9,7 +9,7 @@ import { DropZone } from '../components/DropZone';
 import { DrawingCanvas, type StrokeData } from '../components/DrawingCanvas';
 import { InteractivePdfEditor } from '../components/InteractivePdfEditor';
 import { PdfPreview, type PdfOverlayRect } from '../components/PdfPreview';
-import { pdfEngine } from '../worker/client';
+import { downloadBytes, pdfEngine } from '../worker/client';
 
 export function EditAndStampTools({
   toolId,
@@ -51,8 +51,10 @@ export function EditAndStampTools({
   const [formFields, setFormFields] = useState<FormFieldInfo[]>([]);
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [flattenAfterFill, setFlattenAfterFill] = useState(false);
+  const [useOxideFlatten, setUseOxideFlatten] = useState(false);
 
   // Redact state
+  const [redactEngine, setRedactEngine] = useState<'core' | 'oxide'>('oxide');
   const [redactTerms, setRedactTerms] = useState('SECRET-2026-ALPHA');
   const [redactRects, setRedactRects] = useState<
     Array<{ page: number; x: number; y: number; width: number; height: number; label: string }>
@@ -169,7 +171,7 @@ export function EditAndStampTools({
     setFiles([
       {
         id: `sample-${Date.now()}`,
-        name: withForm ? 'sample-acroform.pdf' : 'sample-document.pdf',
+        name: withForm ? 'sample-form.pdf' : 'sample-document.pdf',
         bytes,
         size: bytes.length,
         pageCount: 3,
@@ -230,15 +232,21 @@ export function EditAndStampTools({
           break;
         }
         case 'fill-form': {
-          const out = await pdfEngine.fillPdfForm(pdf, {
+          let out = await pdfEngine.fillPdfForm(pdf, {
             values: formValues,
-            flatten: flattenAfterFill,
+            flatten: flattenAfterFill && !useOxideFlatten,
           });
+          let note = flattenAfterFill ? 'Filled & flattened form' : 'Filled form fields';
+          if (flattenAfterFill && useOxideFlatten) {
+            const flat = await pdfEngine.flattenPdfOxide(out);
+            out = flat.data;
+            note = `Filled & flattened${flat.warnings.length ? ` (${flat.warnings.length} note${flat.warnings.length === 1 ? '' : 's'})` : ''}`;
+          }
           onOutputReady({
             bytes: out,
             filename: `${base}-filled.pdf`,
             mimeType: 'application/pdf',
-            message: flattenAfterFill ? 'Filled & flattened form' : 'Filled AcroForm fields',
+            message: note,
           });
           break;
         }
@@ -255,13 +263,29 @@ export function EditAndStampTools({
           if (terms.length === 0 && redactRects.length === 0) {
             throw new Error('Draw at least one redaction box on the preview or enter text terms to redact.');
           }
-          const out = await pdfEngine.redactPdf(pdf, {
-            rects: redactRects,
-            text_terms: terms,
-            fill_color: redactColor,
-            strip_metadata: redactStripMeta,
-          });
-          onOutputReady({ bytes: out, filename: `${base}-redacted.pdf`, mimeType: 'application/pdf', message: `Redacted ${redactRects.length} region(s) & ${terms.length} term(s)` });
+          if (redactEngine === 'oxide') {
+            const res = await pdfEngine.redactPdfDestructive(pdf, {
+              terms,
+              rects: redactRects,
+              fillColor: redactColor,
+              scrubMetadata: redactStripMeta,
+              caseInsensitive: true,
+            });
+            onOutputReady({
+              bytes: res.data,
+              filename: `${base}-redacted.pdf`,
+              mimeType: 'application/pdf',
+              message: `Permanently redacted ${res.stats.regions} region(s) & removed ${res.stats.glyphs_removed} text fragment(s)`,
+            });
+          } else {
+            const out = await pdfEngine.redactPdf(pdf, {
+              rects: redactRects,
+              text_terms: terms,
+              fill_color: redactColor,
+              strip_metadata: redactStripMeta,
+            });
+            onOutputReady({ bytes: out, filename: `${base}-redacted.pdf`, mimeType: 'application/pdf', message: `Redacted ${redactRects.length} region(s) & ${terms.length} term(s)` });
+          }
           break;
         }
         case 'watermark': {
@@ -382,7 +406,7 @@ export function EditAndStampTools({
           onFilesAdded={addRawFiles}
           onRemove={() => setFiles([])}
           onLoadSample={loadSample}
-          sampleLabel={toolId === 'fill-form' || toolId === 'flatten' ? 'Load Sample AcroForm PDF' : 'Load Sample PDF'}
+          sampleLabel={toolId === 'fill-form' || toolId === 'flatten' ? 'Load Sample Form PDF' : 'Load Sample PDF'}
         />
 
         <Card padding={4}>
@@ -480,11 +504,11 @@ export function EditAndStampTools({
           {toolId === 'fill-form' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-primary">Detected AcroForm Fields ({formFields.length})</span>
+                <span className="text-xs font-semibold text-primary">Detected Form Fields ({formFields.length})</span>
               </div>
               {formFields.length === 0 ? (
                 <p className="text-xs text-secondary bg-muted border border-border rounded-lg p-3">
-                  No interactive AcroForm fields detected yet. Upload a fillable PDF or click <strong>Load Sample AcroForm PDF</strong> above.
+                  No fillable fields detected yet. Upload a fillable PDF or click <strong>Load Sample Form PDF</strong> above.
                 </p>
               ) : (
                 <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
@@ -537,6 +561,65 @@ export function EditAndStampTools({
                 />
                 Flatten form after filling (make non-editable)
               </label>
+              {flattenAfterFill && (
+                <label className="flex items-center gap-2 text-xs text-secondary pl-5">
+                  <input
+                    type="checkbox"
+                    checked={useOxideFlatten}
+                    onChange={(e) => setUseOxideFlatten(e.target.checked)}
+                    className="accent-indigo-600"
+                  />
+                  Use high-fidelity form &amp; annotation flattening
+                </label>
+              )}
+              {files[0] && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    label="Export form data"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError(null);
+                      try {
+                        const res = await pdfEngine.exportFormData(files[0].bytes, 'xfdf');
+                        downloadBytes(
+                          res.data,
+                          `${files[0].name.replace(/\.pdf$/i, '')}-form.xfdf`,
+                          'application/vnd.adobe.xfdf'
+                        );
+                      } catch (e: any) {
+                        setError(e?.message || String(e));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  />
+                  <Button
+                    label="Export compact form data"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError(null);
+                      try {
+                        const res = await pdfEngine.exportFormData(files[0].bytes, 'fdf');
+                        downloadBytes(
+                          res.data,
+                          `${files[0].name.replace(/\.pdf$/i, '')}-form.fdf`,
+                          'application/vnd.fdf'
+                        );
+                      } catch (e: any) {
+                        setError(e?.message || String(e));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -548,8 +631,27 @@ export function EditAndStampTools({
 
           {toolId === 'redact' && (
             <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-1.5">
+                {([
+                  ['oxide', 'Permanent redaction'],
+                  ['core', 'PdfManKit Core'],
+                ] as const).map(([eng, lbl]) => (
+                  <button
+                    key={eng}
+                    type="button"
+                    onClick={() => setRedactEngine(eng)}
+                    className={`py-1.5 rounded-lg border text-xs font-semibold ${
+                      redactEngine === eng
+                        ? 'border-blue-ring bg-blue-subtle text-blue-vivid'
+                        : 'border-border text-primary'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
               <p className="text-xs text-secondary">
-                <strong>Drag boxes</strong> directly on the PDF preview to structurally scrub underlying text &amp; paint opaque redactions, and/or list literal text terms below.
+                <strong>Drag boxes</strong> directly on the PDF preview and/or list terms below. <strong>Permanent redaction</strong> finds the text even inside encoded fonts and removes it from the document.
               </p>
               <label className="block text-xs">
                 <span className="font-semibold text-primary">Text Terms to Scrub (one per line)</span>
@@ -585,7 +687,7 @@ export function EditAndStampTools({
               )}
               <label className="flex items-center gap-2 text-xs text-primary">
                 <input type="checkbox" checked={redactStripMeta} onChange={(e) => setRedactStripMeta(e.target.checked)} className="accent-indigo-600" />
-                Also strip document Info &amp; XMP metadata
+                Also strip document metadata
               </label>
             </div>
           )}
@@ -822,7 +924,7 @@ export function EditAndStampTools({
               <div className="pt-2 space-y-1.5 border-t border-border">
                 <label className="flex items-center gap-2 text-xs text-primary">
                   <input type="checkbox" checked={!!meta.strip_xmp} onChange={(e) => setMeta((m) => ({ ...m, strip_xmp: e.target.checked }))} className="accent-indigo-600" />
-                  Remove XMP XML metadata stream
+                  Remove extended metadata
                 </label>
                 <label className="flex items-center gap-2 text-xs text-rose-700 font-medium">
                   <input type="checkbox" checked={!!meta.strip_all} onChange={(e) => setMeta((m) => ({ ...m, strip_all: e.target.checked }))} className="accent-rose-600" />
@@ -872,7 +974,7 @@ export function EditAndStampTools({
           {error && <Banner status="error" title="Error" description={error} />}
 
           <Button
-            label={busy ? 'Processing in WebAssembly...' : 'Apply & Generate PDF'}
+            label={busy ? 'Processing...' : 'Apply & Generate PDF'}
             variant="primary"
             size="md"
             width="100%"

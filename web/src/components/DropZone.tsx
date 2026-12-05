@@ -29,7 +29,7 @@ export function DropZone({
   multiple = false,
   accept = '.pdf,application/pdf',
   label = 'Drop PDF file here or click to browse',
-  hint = 'Processed 100% locally in your browser via Rust WebAssembly — nothing leaves your device.',
+  hint = 'Processed 100% locally in your browser — nothing leaves your device.',
   onLoadSample,
   sampleLabel = 'Load Sample PDF',
 }: DropZoneProps) {

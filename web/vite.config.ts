@@ -8,7 +8,7 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    exclude: ['pdfmankit-wasm'],
+    exclude: ['pdfmankit-wasm', 'pdf-oxide-wasm'],
   },
   build: {
     target: 'esnext',

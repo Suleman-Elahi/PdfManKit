@@ -14,6 +14,7 @@
     "@astryxdesign/theme-neutral": "^0.7.17",
     "@stylexjs/stylex": "^0.19.2",
     "lucide-react": "^0.511.0",
+    "pdf-oxide-wasm": "^0.3.77",
     "pdfjs-dist": "^5.2.133",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

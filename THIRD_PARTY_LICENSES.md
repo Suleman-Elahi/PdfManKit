@@ -13,8 +13,13 @@ PdfManKit is built from scratch using **100% permissive open-source components**
 
 ## Web Application (`web`)
 - **React & React DOM** — MIT License
+- **PDF Oxide (`pdf-oxide-wasm`)** — MIT OR Apache-2.0 License (Lazy-loaded Rust WASM PDF engine for encryption, extraction, search, Office conversion, redaction, and validation)
 - **PDF.js (`pdfjs-dist`)** — Apache-2.0 License (Client-side PDF canvas rendering & previews)
 - **Lucide React (`lucide-react`)** — ISC License (Iconography)
 - **Tailwind CSS** — MIT License
 - **Vite** — MIT License
 - **TypeScript** — Apache-2.0 License
+
+## Optional On-Demand Runtime Downloads (Not Bundled)
+- **LlamaIndex LiteParse WASM (`@llamaindex/liteparse-wasm`)** — Apache-2.0 License (Loaded from external CDN only when the user explicitly opts in; 0 KB bundled)
+- **OCRia-nano-1 Model Weights** — Modified OpenRAIL License (Personal & research use only; fetched from Hugging Face only when the user separately enables OCRia-nano-1 and acknowledges its license)

@@ -52,6 +52,7 @@ export function OrganizeTools({
   const [customDpiDim, setCustomDpiDim] = useState(1400);
   const [customQuality, setCustomQuality] = useState(70);
   const [stripMeta, setStripMeta] = useState(false);
+  const [linearizeOutput, setLinearizeOutput] = useState(false);
   const [compressStats, setCompressStats] = useState<CompressStats | null>(null);
 
   const [sizeReport, setSizeReport] = useState<SizeAnalysisReport | null>(null);
@@ -213,13 +214,30 @@ export function OrganizeTools({
             reencode_images: true,
             compress_streams: true,
           });
-          setCompressStats(res.stats);
+          let finalBytes = res.data;
+          let finalStats = res.stats;
+          if (linearizeOutput) {
+            finalBytes = await pdfEngine.linearizePdf(res.data, {
+              compress: true,
+              garbageCollect: true,
+              linearize: true,
+            });
+            const savedBytes = files[0].bytes.length - finalBytes.length;
+            finalStats = {
+              ...res.stats,
+              compressed_bytes: finalBytes.length,
+              saved_bytes: savedBytes,
+              savings_percent:
+                files[0].bytes.length > 0 ? (savedBytes / files[0].bytes.length) * 100 : 0,
+            };
+          }
+          setCompressStats(finalStats);
           onOutputReady({
-            bytes: res.data,
+            bytes: finalBytes,
             filename: `${baseName}-compressed.pdf`,
             mimeType: 'application/pdf',
-            stats: res.stats,
-            message: `Saved ${res.stats.savings_percent.toFixed(1)}% (${formatBytes(res.stats.saved_bytes)})`,
+            stats: finalStats,
+            message: `Saved ${finalStats.savings_percent.toFixed(1)}% (${formatBytes(finalStats.saved_bytes)})${linearizeOutput ? ' · optimized for fast opening' : ''}`,
           });
           break;
         }
@@ -455,6 +473,15 @@ export function OrganizeTools({
                   className="accent-indigo-600"
                 />
                 Strip XML/Info metadata for extra savings
+              </label>
+              <label className="flex items-center gap-2 text-xs text-primary">
+                <input
+                  type="checkbox"
+                  checked={linearizeOutput}
+                  onChange={(e) => setLinearizeOutput(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                Optimize for fast web viewing
               </label>
 
               {compressStats && (
@@ -808,7 +835,7 @@ export function OrganizeTools({
 
           {toolId !== 'size-analyzer' && (
             <Button
-              label={busy ? 'Processing in WebAssembly...' : 'Apply & Build Output'}
+              label={busy ? 'Processing...' : 'Apply & Build Output'}
               variant="primary"
               size="md"
               width="100%"
@@ -832,7 +859,7 @@ export function OrganizeTools({
             />
           ) : (
             <div className="rounded-xl border border-dashed border-border bg-surface p-12 text-center text-sm text-secondary">
-              {busy ? 'Analyzing PDF object tree in WASM…' : 'Upload a PDF to inspect its size breakdown'}
+              {busy ? 'Analyzing your PDF…' : 'Upload a PDF to inspect its size breakdown'}
             </div>
           )
         ) : toolId === 'organize-pages' && files[0] ? (

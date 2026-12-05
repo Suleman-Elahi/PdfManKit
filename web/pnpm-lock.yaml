@@ -20,6 +20,9 @@ importers:
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
+      pdf-oxide-wasm:
+        specifier: ^0.3.77
+        version: 0.3.77
       pdfjs-dist:
         specifier: ^5.2.133
         version: 5.7.284
@@ -1380,6 +1383,10 @@ packages:
   path-exists@3.0.0:
     resolution: {integrity: sha512-bpC7GYwiDYQ4wYLe+FA8lhRjhQCMcQGuSgGGqDkg/QerRWw9CmGRT0iSOVRSZJ29NMLZgIzqaljJ63oaL4NIJQ==}
     engines: {node: '>=4'}
+
+  pdf-oxide-wasm@0.3.77:
+    resolution: {integrity: sha512-TL03MdYIJqVuHsOetqDokYotwIIMkcGJNIndLxeutR4uaEcBJqqJeXUgk4k0ytEFNqxLDTBLYUHpn4DnJyl6Kg==}
+    engines: {node: '>=18'}
 
   pdfjs-dist@5.7.284:
     resolution: {integrity: sha512-h4EdYQczmGhbOlqc3PPZwxevn7ApdWPbovAuWXOB/DjIyigSnwfy2oze7c6mRcSr9XgLp3eN3EeL4DyySTPMFw==}
@@ -2763,6 +2770,8 @@ snapshots:
   p-try@2.2.0: {}
 
   path-exists@3.0.0: {}
+
+  pdf-oxide-wasm@0.3.77: {}
 
   pdfjs-dist@5.7.284:
     optionalDependencies:

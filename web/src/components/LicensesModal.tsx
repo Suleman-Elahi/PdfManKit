@@ -17,10 +17,12 @@ const ITEMS = [
   { name: 'serde / serde_json', license: 'MIT OR Apache-2.0', role: 'Typed serialization across WASM boundary' },
   { name: 'Astryx (@astryxdesign/core & theme-neutral)', license: 'MIT', role: 'Accessible React 19 design system and theme tokens' },
   { name: 'StyleX (@stylexjs/stylex)', license: 'MIT', role: 'Atomic CSS styling runtime for Astryx components' },
+  { name: 'PDF Oxide (pdf-oxide-wasm)', license: 'MIT OR Apache-2.0', role: 'Lazy-loaded Rust WASM engine for AES-256 encryption, Markdown/HTML/Office conversion, search, redaction & compliance' },
   { name: 'PDF.js (pdfjs-dist)', license: 'Apache-2.0', role: 'Client-side canvas PDF rendering & text-layer extraction' },
   { name: 'React & React DOM', license: 'MIT', role: 'Web application UI library' },
   { name: 'Lucide React', license: 'ISC', role: 'Open-source vector icon set' },
   { name: 'Tailwind CSS', license: 'MIT', role: 'Token-backed utility CSS bridge' },
+  { name: 'LlamaIndex LiteParse WASM (opt-in CDN only, not bundled)', license: 'Apache-2.0', role: 'Optional runtime spatial PDF parser; optional OCRia-nano-1 weights are separately licensed under modified OpenRAIL (personal/research) and only downloaded when explicitly acknowledged' },
 ];
 
 export function LicensesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
