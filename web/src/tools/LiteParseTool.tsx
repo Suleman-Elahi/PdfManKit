@@ -5,6 +5,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Heading } from '@astryxdesign/core/Heading';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   ArtifactMimeType,
+  LiteParseProgress,
   LiteParseResult,
   OxideEngineStatus,
   UploadedFile,
@@ -30,12 +32,17 @@ import type {
 import type { ToolPanelProps } from './OrganizeTools';
 import { DropZone } from '../components/DropZone';
 import { DEFAULT_LITEPARSE_CDN_URL } from '../worker/liteparse.worker';
-import { pdfEngine } from '../worker/client';
+import { formatBytes, pdfEngine } from '../worker/client';
 
-export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
+export function LiteParseTool({ initialFile, onOutputReady, onFileChange }: ToolPanelProps) {
   const [files, setFiles] = useState<UploadedFile[]>(initialFile ? [initialFile] : []);
   const [lpStatus, setLpStatus] = useState<OxideEngineStatus>(pdfEngine.getLiteParseStatus());
-  const [optedInWasm, setOptedInWasm] = useState(false);
+  const [lpProgress, setLpProgress] = useState<LiteParseProgress | null>(
+    pdfEngine.getLiteParseProgress()
+  );
+  const [optedInWasm, setOptedInWasm] = useState(
+    () => pdfEngine.getLiteParseStatus() === 'ready'
+  );
   const [cdnUrl, setCdnUrl] = useState(DEFAULT_LITEPARSE_CDN_URL);
 
   // Parsing options
@@ -58,7 +65,12 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    return pdfEngine.subscribeLiteParseStatus(setLpStatus);
+    const unsubStatus = pdfEngine.subscribeLiteParseStatus(setLpStatus);
+    const unsubProg = pdfEngine.subscribeLiteParseProgress(setLpProgress);
+    return () => {
+      unsubStatus();
+      unsubProg();
+    };
   }, []);
 
   useEffect(() => {
@@ -75,15 +87,15 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
     try {
       pageCount = (await pdfEngine.inspectPdf(bytes)).page_count;
     } catch {}
-    setFiles([
-      {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: f.name,
-        bytes,
-        size: bytes.length,
-        pageCount,
-      },
-    ]);
+    const uploaded: UploadedFile = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      bytes,
+      size: bytes.length,
+      pageCount,
+    };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const loadSample = async () => {
@@ -92,15 +104,15 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
     try {
       const bytes = await pdfEngine.createSamplePdf(3, false);
       const info = await pdfEngine.inspectPdf(bytes);
-      setFiles([
-        {
-          id: `sample-${Date.now()}`,
-          name: 'sample-document.pdf',
-          bytes,
-          size: bytes.length,
-          pageCount: info.page_count,
-        },
-      ]);
+      const uploaded: UploadedFile = {
+        id: `sample-${Date.now()}`,
+        name: 'sample-document.pdf',
+        bytes,
+        size: bytes.length,
+        pageCount: info.page_count,
+      };
+      setFiles([uploaded]);
+      onFileChange?.(uploaded);
     } catch (e: any) {
       setError(e?.message || String(e));
     }
@@ -117,9 +129,7 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
       return;
     }
     if (enableOcr && !ackOpenRail) {
-      setError(
-        'Please accept the OCR model license before downloading OCR data.'
-      );
+      setError('Please accept the OCR model license before downloading OCR data.');
       return;
     }
 
@@ -148,12 +158,14 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
       const mime: ArtifactMimeType =
         outputFormat === 'markdown'
           ? 'text/markdown'
+          : outputFormat === 'json'
+          ? 'application/json'
           : 'text/plain';
       onOutputReady({
         bytes: new TextEncoder().encode(res.text),
         filename: `${baseName}-parsed.${ext}`,
         mimeType: mime,
-        message: `Parsed ${res.totalPages} page${res.totalPages === 1 ? '' : 's'}${res.ocrUsed ? ' with OCR' : ''} in ${res.durationMs} ms`,
+        message: `Parsed ${res.totalPages} page${res.totalPages === 1 ? '' : 's'} as ${outputFormat.toUpperCase()}${res.ocrUsed ? ' with OCRia-nano-1' : ''} in ${res.durationMs} ms`,
       });
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -198,6 +210,31 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
     }
   };
 
+  const wasmLoaded = lpProgress?.wasmLoaded ?? lpStatus === 'ready';
+  const ocriaLoaded = lpProgress?.ocriaLoaded ?? false;
+  const isDownloading =
+    busy &&
+    (lpProgress?.phase === 'downloading-wasm' ||
+      lpProgress?.phase === 'downloading-ocr' ||
+      lpProgress?.phase === 'loading-ocr' ||
+      lpProgress?.phase === 'initializing-wasm');
+
+  const wasmBadgeLabel =
+    lpProgress?.phase === 'downloading-wasm'
+      ? `Downloading${typeof lpProgress.percent === 'number' ? ` ${lpProgress.percent}%` : '...'}`
+      : wasmLoaded
+      ? 'Loaded in Memory'
+      : 'Not Loaded';
+
+  const ocrBadgeLabel =
+    lpProgress?.phase === 'downloading-ocr'
+      ? `Downloading${typeof lpProgress.percent === 'number' ? ` ${lpProgress.percent}%` : '...'}`
+      : lpProgress?.phase === 'loading-ocr'
+      ? 'Initializing ONNX...'
+      : ocriaLoaded
+      ? `Loaded (${(lpProgress?.ocriaScripts ?? ['latin']).join('+')}${lpProgress?.ocriaLayout ? ' + Layout' : ''})`
+      : 'Not Loaded';
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Left Controls */}
@@ -210,13 +247,13 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
                   variant={
                     lpStatus === 'ready'
                       ? 'success'
-                      : lpStatus === 'loading'
+                      : lpStatus === 'loading' || busy
                       ? 'warning'
                       : lpStatus === 'error'
                       ? 'error'
                       : 'neutral'
                   }
-                  isPulsing={lpStatus === 'loading'}
+                  isPulsing={lpStatus === 'loading' || busy}
                   label="Document parser status"
                 />
                 <Heading level={3}>On-Demand Parsing &amp; OCR</Heading>
@@ -229,6 +266,71 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
               ask for it, and optional OCR data downloads only after you accept its license.
               Everything runs on your device.
             </Text>
+
+            {/* Model & Engine Load Status */}
+            <VStack gap={1.5}>
+              <HStack hAlign="between" vAlign="center" gap={2}>
+                <Text size="2xs" color="secondary">
+                  LiteParse WASM Engine
+                </Text>
+                <Badge
+                  variant={
+                    wasmLoaded
+                      ? 'green'
+                      : lpProgress?.phase === 'downloading-wasm'
+                      ? 'orange'
+                      : 'neutral'
+                  }
+                  label={wasmBadgeLabel}
+                />
+              </HStack>
+              <HStack hAlign="between" vAlign="center" gap={2}>
+                <Text size="2xs" color="secondary">
+                  OCRia-nano-1 Model
+                </Text>
+                <Badge
+                  variant={
+                    ocriaLoaded
+                      ? 'green'
+                      : lpProgress?.phase === 'downloading-ocr' ||
+                        lpProgress?.phase === 'loading-ocr'
+                      ? 'orange'
+                      : 'neutral'
+                  }
+                  label={ocrBadgeLabel}
+                />
+              </HStack>
+            </VStack>
+
+            {/* Live Download / Model Load / OCR Page Progress */}
+            {lpProgress && (busy || isDownloading) && (
+              <VStack gap={1}>
+                <ProgressBar
+                  label={lpProgress.label}
+                  value={
+                    typeof lpProgress.percent === 'number'
+                      ? lpProgress.percent
+                      : lpProgress.phase === 'parsing'
+                      ? 100
+                      : 15
+                  }
+                  hasValueLabel={typeof lpProgress.percent === 'number'}
+                  variant="accent"
+                />
+                {typeof lpProgress.loadedBytes === 'number' && lpProgress.loadedBytes > 0 && (
+                  <Text type="supporting" size="2xs" color="secondary">
+                    {formatBytes(lpProgress.loadedBytes)}
+                    {lpProgress.totalBytes ? ` / ${formatBytes(lpProgress.totalBytes)}` : ''}
+                    {lpProgress.filesTotal
+                      ? ` · File ${Math.min(
+                          (lpProgress.filesCompleted ?? 0) + 1,
+                          lpProgress.filesTotal
+                        )} of ${lpProgress.filesTotal}`
+                      : ''}
+                  </Text>
+                )}
+              </VStack>
+            )}
 
             <Switch
               label="Enable on-demand document parsing"
@@ -248,9 +350,9 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
               />
             )}
 
-            {lpStatus === 'ready' && (
+            {(wasmLoaded || ocriaLoaded) && (
               <Button
-                label="Unload parser & free memory"
+                label="Unload parser & OCR models from memory"
                 variant="ghost"
                 size="sm"
                 icon={<Trash2 className="w-3.5 h-3.5" />}
@@ -266,6 +368,7 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
           onRemove={() => {
             setFiles([]);
             setResult(null);
+            onFileChange?.(null);
           }}
           onLoadSample={loadSample}
           label="Drop a scanned or complex PDF to parse"
@@ -328,7 +431,7 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
 
             <Switch
               label="Enable OCR for scanned PDFs"
-              description="Downloads the OCR model on first use, after you accept its license."
+              description="Downloads OCRia-nano-1 model weights on first use, after you accept its license."
               size="sm"
               value={enableOcr}
               onChange={setEnableOcr}
@@ -339,7 +442,7 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
                 <Banner
                   status="warning"
                   title="OCR Model License"
-                  description="The optional OCR model is licensed separately for personal and research use. Enable it only if you accept those terms."
+                  description="The optional OCRia-nano-1 model is licensed separately for personal and research use (modified OpenRAIL). Enable it only if you accept those terms."
                 />
                 <Switch
                   label="I accept the OCR model license"
@@ -365,11 +468,12 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
             <Button
               label={
                 busy
-                  ? lpStatus === 'loading'
-                    ? 'Downloading parser...'
-                    : enableOcr
-                    ? 'Running parsing and OCR...'
-                    : 'Parsing...'
+                  ? lpProgress?.label ||
+                    (lpStatus === 'loading'
+                      ? 'Downloading parser...'
+                      : enableOcr
+                      ? 'Running parsing and OCR...'
+                      : 'Parsing...')
                   : enableOcr
                   ? 'Run parsing and OCR'
                   : 'Parse PDF'
@@ -397,7 +501,9 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
                 ) : (
                   <FileCode2 className="w-4 h-4 text-primary" />
                 )}
-                <Heading level={3}>Parsed Output</Heading>
+                <Heading level={3}>
+                  Parsed Output{result ? ` (${result.outputFormat.toUpperCase()})` : ''}
+                </Heading>
               </HStack>
 
               {result && (
@@ -416,7 +522,7 @@ export function LiteParseTool({ initialFile, onOutputReady }: ToolPanelProps) {
                     icon={copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     onClick={copyResult}
                   />
-                  {outputFormat !== 'json' && (
+                  {result.outputFormat !== 'json' && (
                     <Button
                       label="Make Searchable PDF"
                       variant="secondary"

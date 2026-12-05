@@ -32,6 +32,7 @@ export function CreativeTools({
   toolId,
   initialFile,
   onOutputReady,
+  onFileChange,
   output,
 }: ToolPanelProps) {
   const [files, setFiles] = useState<UploadedFile[]>(initialFile ? [initialFile] : []);
@@ -119,7 +120,9 @@ export function CreativeTools({
     try {
       pageCount = (await pdfEngine.inspectPdf(buf)).page_count;
     } catch {}
-    setFiles([{ id: `${Date.now()}`, name: f.name, bytes: buf, size: buf.length, pageCount }]);
+    const uploaded: UploadedFile = { id: `${Date.now()}`, name: f.name, bytes: buf, size: buf.length, pageCount };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const addImageFiles = async (list: File[]) => {
@@ -139,7 +142,9 @@ export function CreativeTools({
 
   const loadSamplePdf = async () => {
     const bytes = await pdfEngine.createSamplePdf(2, false);
-    setFiles([{ id: `sample-${Date.now()}`, name: 'sample-document.pdf', bytes, size: bytes.length, pageCount: 2 }]);
+    const uploaded: UploadedFile = { id: `sample-${Date.now()}`, name: 'sample-document.pdf', bytes, size: bytes.length, pageCount: 2 };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const runTool = async (overrideAction?: 'card' | 'stamp') => {
@@ -328,7 +333,10 @@ export function CreativeTools({
           <DropZone
             files={files}
             onFilesAdded={addPdfFile}
-            onRemove={() => setFiles([])}
+            onRemove={() => {
+              setFiles([]);
+              onFileChange?.(null);
+            }}
             onLoadSample={loadSamplePdf}
           />
         )}
@@ -362,7 +370,10 @@ export function CreativeTools({
           <DropZone
             files={files}
             onFilesAdded={addPdfFile}
-            onRemove={() => setFiles([])}
+            onRemove={() => {
+              setFiles([]);
+              onFileChange?.(null);
+            }}
             label="Optional: Drop a PDF to stamp your thumbmark onto"
             hint="Leave empty to export a standalone transparent PNG or Official Thumbmark PDF Card."
             onLoadSample={loadSamplePdf}

@@ -100,6 +100,7 @@ export function OxideTools({
   toolId,
   initialFile,
   onOutputReady,
+  onFileChange,
   output,
 }: ToolPanelProps) {
   const [files, setFiles] = useState<UploadedFile[]>(initialFile ? [initialFile] : []);
@@ -200,15 +201,15 @@ export function OxideTools({
         // Encrypted or non-standard PDFs will be handled directly by PDF Oxide
       }
     }
-    setFiles([
-      {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: f.name,
-        bytes: buf,
-        size: buf.length,
-        pageCount,
-      },
-    ]);
+    const uploaded: UploadedFile = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      bytes: buf,
+      size: buf.length,
+      pageCount,
+    };
+    setFiles([uploaded]);
+    if (f.name.toLowerCase().endsWith('.pdf')) onFileChange?.(uploaded);
   };
 
   const loadSample = async () => {
@@ -217,15 +218,15 @@ export function OxideTools({
     try {
       const bytes = await pdfEngine.createSamplePdf(3, false);
       const info = await pdfEngine.inspectPdf(bytes);
-      setFiles([
-        {
-          id: `sample-${Date.now()}`,
-          name: 'sample-document.pdf',
-          bytes,
-          size: bytes.length,
-          pageCount: info.page_count,
-        },
-      ]);
+      const uploaded: UploadedFile = {
+        id: `sample-${Date.now()}`,
+        name: 'sample-document.pdf',
+        bytes,
+        size: bytes.length,
+        pageCount: info.page_count,
+      };
+      setFiles([uploaded]);
+      onFileChange?.(uploaded);
     } catch (e: any) {
       setError(e?.message || String(e));
     } finally {
@@ -561,7 +562,10 @@ export function OxideTools({
           <DropZone
             files={files}
             onFilesAdded={addRawFiles}
-            onRemove={() => setFiles([])}
+            onRemove={() => {
+              setFiles([]);
+              onFileChange?.(null);
+            }}
             accept={
               isOfficeUpload
                 ? '.docx,.pptx,.xlsx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

@@ -250,6 +250,22 @@ export interface OxideRedactionStats {
   bytes_removed: number;
 }
 
+export interface LiteParseProgress {
+  phase: 'downloading-wasm' | 'initializing-wasm' | 'downloading-ocr' | 'loading-ocr' | 'parsing' | 'ready';
+  label: string;
+  file?: string;
+  loadedBytes?: number;
+  totalBytes?: number;
+  percent?: number;
+  filesCompleted?: number;
+  filesTotal?: number;
+  ocrPagesCompleted?: number;
+  wasmLoaded: boolean;
+  ocriaLoaded: boolean;
+  ocriaScripts?: string[];
+  ocriaLayout?: boolean;
+}
+
 export interface LiteParseResult {
   text: string;
   totalPages: number;
@@ -271,6 +287,7 @@ export interface UploadedFile {
 export type ArtifactMimeType =
   | 'application/pdf'
   | 'application/zip'
+  | 'application/json'
   | 'image/png'
   | 'image/svg+xml'
   | 'text/markdown'

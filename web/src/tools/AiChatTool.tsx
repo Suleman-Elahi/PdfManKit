@@ -77,7 +77,7 @@ function availBadgeVariant(a: ModelAvailability): 'green' | 'orange' | 'neutral'
   return 'neutral';
 }
 
-export function AiChatTool({ initialFile, onOutputReady }: ToolPanelProps) {
+export function AiChatTool({ initialFile, onOutputReady, onFileChange }: ToolPanelProps) {
   const [files, setFiles] = useState<UploadedFile[]>(initialFile ? [initialFile] : []);
   const [extracting, setExtracting] = useState(false);
   const [extracted, setExtracted] = useState<OxideExtractResult | null>(null);
@@ -166,15 +166,15 @@ export function AiChatTool({ initialFile, onOutputReady }: ToolPanelProps) {
     } catch {
       // Encrypted / edge-case PDFs fall through to Oxide
     }
-    setFiles([
-      {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: f.name,
-        bytes,
-        size: bytes.length,
-        pageCount,
-      },
-    ]);
+    const uploaded: UploadedFile = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      bytes,
+      size: bytes.length,
+      pageCount,
+    };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const loadSample = async () => {
@@ -182,15 +182,15 @@ export function AiChatTool({ initialFile, onOutputReady }: ToolPanelProps) {
     try {
       const bytes = await pdfEngine.createSamplePdf(3, false);
       const info = await pdfEngine.inspectPdf(bytes);
-      setFiles([
-        {
-          id: `sample-${Date.now()}`,
-          name: 'sample-document.pdf',
-          bytes,
-          size: bytes.length,
-          pageCount: info.page_count,
-        },
-      ]);
+      const uploaded: UploadedFile = {
+        id: `sample-${Date.now()}`,
+        name: 'sample-document.pdf',
+        bytes,
+        size: bytes.length,
+        pageCount: info.page_count,
+      };
+      setFiles([uploaded]);
+      onFileChange?.(uploaded);
     } catch (e: any) {
       setError(e?.message || String(e));
     }
@@ -596,6 +596,7 @@ export function AiChatTool({ initialFile, onOutputReady }: ToolPanelProps) {
             setFiles([]);
             setExtracted(null);
             setMessages([]);
+            onFileChange?.(null);
           }}
           onLoadSample={loadSample}
           label="Drop PDF to chat, summarize, or translate"

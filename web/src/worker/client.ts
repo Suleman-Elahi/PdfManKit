@@ -1,6 +1,7 @@
 import type {
   CompressStats,
   FormFieldInfo,
+  LiteParseProgress,
   LiteParseResult,
   OxideBookmarkSegment,
   OxideBookmarkSplitItem,
@@ -22,6 +23,7 @@ type PendingEntry = {
 };
 
 type StatusListener = (status: OxideEngineStatus) => void;
+type LiteParseProgressListener = (progress: LiteParseProgress | null) => void;
 
 class PdfWasmClient {
   private worker: Worker | null = null;
@@ -35,6 +37,8 @@ class PdfWasmClient {
   private oxideListeners = new Set<StatusListener>();
   private liteParseStatus: OxideEngineStatus = 'idle';
   private liteParseListeners = new Set<StatusListener>();
+  private liteParseProgress: LiteParseProgress | null = null;
+  private liteParseProgressListeners = new Set<LiteParseProgressListener>();
 
   private setOxideStatus(next: OxideEngineStatus) {
     if (this.oxideStatus === next) return;
@@ -73,6 +77,25 @@ class PdfWasmClient {
     listener(this.liteParseStatus);
     return () => {
       this.liteParseListeners.delete(listener);
+    };
+  }
+
+  private setLiteParseProgress(next: LiteParseProgress | null) {
+    this.liteParseProgress = next;
+    for (const fn of this.liteParseProgressListeners) {
+      fn(next);
+    }
+  }
+
+  getLiteParseProgress(): LiteParseProgress | null {
+    return this.liteParseProgress;
+  }
+
+  subscribeLiteParseProgress(listener: LiteParseProgressListener): () => void {
+    this.liteParseProgressListeners.add(listener);
+    listener(this.liteParseProgress);
+    return () => {
+      this.liteParseProgressListeners.delete(listener);
     };
   }
 
@@ -497,7 +520,15 @@ class PdfWasmClient {
         type: 'module',
       });
       this.liteParseWorker.onmessage = (event: MessageEvent) => {
-        const { id, ok, result, error } = event.data;
+        const data = event.data;
+        if (data?.type === 'progress') {
+          this.setLiteParseProgress(data.progress as LiteParseProgress);
+          if (data.progress?.wasmLoaded && this.liteParseStatus === 'loading') {
+            this.setLiteParseStatus('ready');
+          }
+          return;
+        }
+        const { id, ok, result, error } = data;
         const entry = this.liteParsePending.get(id);
         if (!entry) return;
         this.liteParsePending.delete(id);
@@ -533,6 +564,7 @@ class PdfWasmClient {
       this.liteParseWorker.terminate();
       this.liteParseWorker = null;
       this.setLiteParseStatus('idle');
+      this.setLiteParseProgress(null);
     }
   }
 

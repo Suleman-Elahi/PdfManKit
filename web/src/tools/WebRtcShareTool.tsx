@@ -41,7 +41,7 @@ function svgToDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export function WebRtcShareTool({ initialFile, onOutputReady, output }: ToolPanelProps) {
+export function WebRtcShareTool({ initialFile, onOutputReady, onFileChange, output }: ToolPanelProps) {
   const [role, setRole] = useState<'send' | 'receive'>('send');
   const [signalMode, setSignalMode] = useState<'serverless' | 'relay'>('serverless');
   const [files, setFiles] = useState<UploadedFile[]>(initialFile ? [initialFile] : []);
@@ -107,15 +107,15 @@ export function WebRtcShareTool({ initialFile, onOutputReady, output }: ToolPane
     try {
       pageCount = (await pdfEngine.inspectPdf(bytes)).page_count;
     } catch {}
-    setFiles([
-      {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: f.name,
-        bytes,
-        size: bytes.length,
-        pageCount,
-      },
-    ]);
+    const uploaded: UploadedFile = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      bytes,
+      size: bytes.length,
+      pageCount,
+    };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const loadSample = async () => {
@@ -123,15 +123,15 @@ export function WebRtcShareTool({ initialFile, onOutputReady, output }: ToolPane
     try {
       const bytes = await pdfEngine.createSamplePdf(3, false);
       const info = await pdfEngine.inspectPdf(bytes);
-      setFiles([
-        {
-          id: `sample-${Date.now()}`,
-          name: 'sample-shared.pdf',
-          bytes,
-          size: bytes.length,
-          pageCount: info.page_count,
-        },
-      ]);
+      const uploaded: UploadedFile = {
+        id: `sample-${Date.now()}`,
+        name: 'sample-shared.pdf',
+        bytes,
+        size: bytes.length,
+        pageCount: info.page_count,
+      };
+      setFiles([uploaded]);
+      onFileChange?.(uploaded);
     } catch (e: any) {
       setError(e?.message || String(e));
     }
@@ -408,6 +408,7 @@ export function WebRtcShareTool({ initialFile, onOutputReady, output }: ToolPane
             onRemove={() => {
               resetSession();
               setFiles([]);
+              onFileChange?.(null);
             }}
             onLoadSample={loadSample}
             label="Drop PDF to share peer-to-peer"

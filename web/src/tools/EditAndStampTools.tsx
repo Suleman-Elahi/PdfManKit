@@ -15,6 +15,7 @@ export function EditAndStampTools({
   toolId,
   initialFile,
   onOutputReady,
+  onFileChange,
   output,
 }: ToolPanelProps) {
   const [files, setFiles] = useState<UploadedFile[]>(initialFile ? [initialFile] : []);
@@ -161,22 +162,24 @@ export function EditAndStampTools({
     try {
       pageCount = (await pdfEngine.inspectPdf(buf)).page_count;
     } catch {}
-    setFiles([{ id: `${Date.now()}`, name: f.name, bytes: buf, size: buf.length, pageCount }]);
+    const uploaded: UploadedFile = { id: `${Date.now()}`, name: f.name, bytes: buf, size: buf.length, pageCount };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const loadSample = async () => {
     setError(null);
     const withForm = toolId === 'fill-form' || toolId === 'flatten';
     const bytes = await pdfEngine.createSamplePdf(3, withForm);
-    setFiles([
-      {
-        id: `sample-${Date.now()}`,
-        name: withForm ? 'sample-form.pdf' : 'sample-document.pdf',
-        bytes,
-        size: bytes.length,
-        pageCount: 3,
-      },
-    ]);
+    const uploaded: UploadedFile = {
+      id: `sample-${Date.now()}`,
+      name: withForm ? 'sample-form.pdf' : 'sample-document.pdf',
+      bytes,
+      size: bytes.length,
+      pageCount: 3,
+    };
+    setFiles([uploaded]);
+    onFileChange?.(uploaded);
   };
 
   const runTool = async () => {
@@ -393,6 +396,7 @@ export function EditAndStampTools({
       <InteractivePdfEditor
         initialFile={initialFile}
         onOutputReady={onOutputReady}
+        onFileChange={onFileChange}
         output={output}
       />
     );
@@ -404,7 +408,10 @@ export function EditAndStampTools({
         <DropZone
           files={files}
           onFilesAdded={addRawFiles}
-          onRemove={() => setFiles([])}
+          onRemove={() => {
+            setFiles([]);
+            onFileChange?.(null);
+          }}
           onLoadSample={loadSample}
           sampleLabel={toolId === 'fill-form' || toolId === 'flatten' ? 'Load Sample Form PDF' : 'Load Sample PDF'}
         />

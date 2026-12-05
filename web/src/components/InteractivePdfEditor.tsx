@@ -273,12 +273,14 @@ function guessPdfFont(fontName: string, fontFamily?: string): string {
 interface InteractivePdfEditorProps {
   initialFile?: UploadedFile | null;
   onOutputReady: (artifact: OutputArtifact) => void;
+  onFileChange?: (file: UploadedFile | null) => void;
   output: OutputArtifact | null;
 }
 
 export function InteractivePdfEditor({
   initialFile,
   onOutputReady,
+  onFileChange,
   output,
 }: InteractivePdfEditorProps) {
   const [file, setFile] = useState<UploadedFile | null>(initialFile ?? null);
@@ -1012,19 +1014,23 @@ export function InteractivePdfEditor({
     try {
       pageCount = (await pdfEngine.inspectPdf(bytes)).page_count;
     } catch {}
-    setFile({ id: `${Date.now()}`, name: f.name, bytes, size: bytes.length, pageCount });
+    const uploaded: UploadedFile = { id: `${Date.now()}`, name: f.name, bytes, size: bytes.length, pageCount };
+    setFile(uploaded);
+    onFileChange?.(uploaded);
   };
 
   const handleLoadSample = async () => {
     setError(null);
     const bytes = await pdfEngine.createSamplePdf(3, false);
-    setFile({
+    const uploaded: UploadedFile = {
       id: `sample-${Date.now()}`,
       name: 'sample-document.pdf',
       bytes,
       size: bytes.length,
       pageCount: 3,
-    });
+    };
+    setFile(uploaded);
+    onFileChange?.(uploaded);
   };
 
   // Save all edits back into the PDF via Rust WASM
@@ -1319,7 +1325,10 @@ export function InteractivePdfEditor({
                   label="Change PDF"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setFile(null)}
+                  onClick={() => {
+                    setFile(null);
+                    onFileChange?.(null);
+                  }}
                 />
               </HStack>
 

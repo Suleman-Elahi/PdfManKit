@@ -27,6 +27,7 @@ export interface ToolPanelProps {
   toolId: ToolId;
   initialFile?: UploadedFile | null;
   onOutputReady: (artifact: OutputArtifact) => void;
+  onFileChange?: (file: UploadedFile | null) => void;
   onSwitchTool: (toolId: ToolId, carryFile?: UploadedFile) => void;
   output: OutputArtifact | null;
 }
@@ -35,6 +36,7 @@ export function OrganizeTools({
   toolId,
   initialFile,
   onOutputReady,
+  onFileChange,
   onSwitchTool,
   output,
 }: ToolPanelProps) {
@@ -143,6 +145,7 @@ export function OrganizeTools({
       });
     }
     setFiles((prev) => (isMulti ? [...prev, ...loaded] : loaded.slice(0, 1)));
+    if (loaded[0]) onFileChange?.(loaded[0]);
   };
 
   const loadSample = async () => {
@@ -167,8 +170,10 @@ export function OrganizeTools({
           pageCount: 3,
         };
         setFiles([item, item2]);
+        onFileChange?.(item);
       } else {
         setFiles((prev) => (isMulti ? [...prev, item] : [item]));
+        onFileChange?.(item);
       }
     } catch (e: any) {
       setError(e.message);
@@ -350,7 +355,13 @@ export function OrganizeTools({
           files={files}
           multiple={isMulti}
           onFilesAdded={addRawFiles}
-          onRemove={(id) => setFiles((p) => p.filter((f) => f.id !== id))}
+          onRemove={(id) => {
+            setFiles((p) => {
+              const next = p.filter((f) => f.id !== id);
+              onFileChange?.(next[0] ?? null);
+              return next;
+            });
+          }}
           onMove={isMulti ? handleMoveFile : undefined}
           label={isMulti ? 'Drop 2 or more PDFs here' : 'Drop your PDF file here'}
           onLoadSample={loadSample}

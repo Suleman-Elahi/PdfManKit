@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
 import { Button } from '@astryxdesign/core/Button';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Card } from '@astryxdesign/core/Card';
 import { ClickableCard } from '@astryxdesign/core/ClickableCard';
 import { Divider } from '@astryxdesign/core/Divider';
@@ -43,6 +42,11 @@ import { OverviewPage } from './pages/OverviewPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { TermsPage } from './pages/TermsPage';
 import { SITE, type AppPage } from './site';
+import {
+  clearWorkspacePdf,
+  loadWorkspacePdf,
+  saveWorkspacePdf,
+} from './utils/workspaceStore';
 
 const ORGANIZE_IDS = new Set<ToolId>([
   'merge',
@@ -78,22 +82,30 @@ const OXIDE_IDS = new Set<ToolId>([
   'compliance-check',
 ]);
 
-function readPageFromHash(): AppPage {
-  const raw = window.location.hash.replace(/^#\/?/, '').toLowerCase();
-  if (raw === 'privacy' || raw === 'terms' || raw === 'studio') return raw;
-  return 'overview';
+function parseHashRoute(): { page: AppPage; toolId: ToolId | null } {
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!raw || raw === 'overview') return { page: 'overview', toolId: null };
+  if (raw === 'privacy' || raw === 'terms') return { page: raw, toolId: null };
+  if (raw === 'studio') return { page: 'studio', toolId: null };
+  if (raw.startsWith('studio/')) {
+    const maybeId = decodeURIComponent(raw.slice('studio/'.length).split('?')[0]) as ToolId;
+    const valid = TOOLS.some((t) => t.id === maybeId);
+    return { page: 'studio', toolId: valid ? maybeId : null };
+  }
+  return { page: 'overview', toolId: null };
 }
 
 export function App() {
+  const initialRoute = useMemo(() => parseHashRoute(), []);
   const [themeMode, setThemeMode] = useState<ThemeMode>('light');
-  const [page, setPage] = useState<AppPage>(readPageFromHash);
-  const [activeToolId, setActiveToolId] = useState<ToolId | null>(null);
+  const [page, setPage] = useState<AppPage>(initialRoute.page);
+  const [activeToolId, setActiveToolId] = useState<ToolId | null>(initialRoute.toolId);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<ToolCategory | 'all'>('all');
   const [engineReady, setEngineReady] = useState<{ version: string; features: number } | null>(null);
   const [output, setOutput] = useState<OutputArtifact | null>(null);
-  const [carriedFile, setCarriedFile] = useState<UploadedFile | null>(null);
-  const [chainTarget, setChainTarget] = useState<ToolId>('compress');
+  const [workspaceFile, setWorkspaceFile] = useState<UploadedFile | null>(null);
+  const [chainTarget, setChainTarget] = useState<ToolId>('edit-pdf');
 
   useEffect(() => {
     pdfEngine
@@ -102,16 +114,45 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  // Hydrate last active PDF from local IndexedDB so page reloads never lose your document
   useEffect(() => {
-    const onHashChange = () => setPage(readPageFromHash());
+    let cancelled = false;
+    loadWorkspacePdf().then((saved) => {
+      if (!cancelled && saved) {
+        setWorkspaceFile((prev) => prev ?? saved);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = parseHashRoute();
+      setPage(next.page);
+      setActiveToolId(next.toolId);
+      setOutput(null);
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const syncHash = (nextPage: AppPage, nextToolId: ToolId | null = null) => {
+    const target =
+      nextPage === 'studio' && nextToolId ? `#/studio/${nextToolId}` : `#/${nextPage}`;
+    if (window.location.hash !== target) {
+      window.location.hash = target;
+    }
+  };
+
   const navigate = (next: AppPage) => {
     setPage(next);
-    const target = `#/${next}`;
-    if (window.location.hash !== target) window.location.hash = target;
+    if (next !== 'studio') {
+      setActiveToolId(null);
+      setOutput(null);
+    }
+    syncHash(next, next === 'studio' ? activeToolId : null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -153,36 +194,110 @@ export function App() {
       ).map((t) => ({
         value: t.id,
         label: `Send to ${t.name}`,
+        description: CATEGORY_META[t.category].label,
       })),
     [activeTool?.id]
   );
 
-  const openTool = (id: ToolId | null, carry?: UploadedFile | null) => {
-    setActiveToolId(id);
-    setOutput(null);
-    setCarriedFile(carry ?? null);
-    navigate('studio');
+  // Keep chainTarget valid whenever the active tool changes
+  useEffect(() => {
+    if (chainTarget === activeToolId || !chainOptions.some((o) => o.value === chainTarget)) {
+      const preferred =
+        chainOptions.find((o) => o.value === 'edit-pdf')?.value ??
+        chainOptions.find((o) => o.value === 'sign-pdf')?.value ??
+        chainOptions[0]?.value;
+      if (preferred) setChainTarget(preferred);
+    }
+  }, [activeToolId, chainOptions, chainTarget]);
+
+  const persistWorkspaceFile = (file: UploadedFile | null) => {
+    setWorkspaceFile(file);
+    if (file) {
+      void saveWorkspacePdf(file);
+    } else {
+      void clearWorkspacePdf();
+    }
   };
 
-  const handleChainOutput = async () => {
-    if (!output || output.mimeType !== 'application/pdf') return;
+  const handleOutputReady = (artifact: OutputArtifact) => {
+    setOutput(artifact);
+    if (artifact.mimeType === 'application/pdf') {
+      const freshPdf: UploadedFile = {
+        id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: artifact.filename,
+        bytes: artifact.bytes,
+        size: artifact.bytes.length,
+      };
+      void pdfEngine
+        .inspectPdf(artifact.bytes)
+        .then((info) => {
+          freshPdf.pageCount = info.page_count;
+          void saveWorkspacePdf(freshPdf);
+        })
+        .catch(() => {
+          void saveWorkspacePdf(freshPdf);
+        });
+    }
+  };
+
+  const openTool = (id: ToolId | null, carry?: UploadedFile | null) => {
+    setPage('studio');
+    setActiveToolId(id);
+    setOutput(null);
+    if (carry !== undefined) {
+      persistWorkspaceFile(carry);
+    }
+    syncHash('studio', id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const buildFileFromOutput = async (artifact: OutputArtifact): Promise<UploadedFile> => {
     let pageCount: number | undefined;
     try {
-      pageCount = (await pdfEngine.inspectPdf(output.bytes)).page_count;
+      pageCount = (await pdfEngine.inspectPdf(artifact.bytes)).page_count;
     } catch {}
-    openTool(chainTarget, {
-      id: `chain-${Date.now()}`,
-      name: output.filename,
-      bytes: output.bytes,
-      size: output.bytes.length,
+    const copy = new Uint8Array(artifact.bytes.byteLength);
+    copy.set(artifact.bytes);
+    return {
+      id: `pipe-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: artifact.filename,
+      bytes: copy,
+      size: copy.byteLength,
       pageCount,
-    });
+    };
+  };
+
+  const handleChainOutput = async (targetOverride?: ToolId) => {
+    const dest = targetOverride ?? chainTarget;
+    if (!dest) return;
+    if (output && output.mimeType === 'application/pdf') {
+      const piped = await buildFileFromOutput(output);
+      openTool(dest, piped);
+      return;
+    }
+    if (workspaceFile) {
+      openTool(dest, workspaceFile);
+    }
+  };
+
+  const handleSwitchTool = async (nextId: ToolId) => {
+    if (nextId === activeToolId) return;
+    // Automatically pipe the latest generated PDF output when switching tools
+    if (output && output.mimeType === 'application/pdf') {
+      const piped = await buildFileFromOutput(output);
+      openTool(nextId, piped);
+      return;
+    }
+    openTool(nextId);
   };
 
   const browseCategory = (category: ToolCategory) => {
     setCategoryFilter(category);
     setActiveToolId(null);
-    navigate('studio');
+    setOutput(null);
+    setPage('studio');
+    syncHash('studio', null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -463,7 +578,7 @@ export function App() {
                     options={toolOptions}
                     value={activeTool.id}
                     onChange={(val: string | null) => {
-                      if (val) openTool(val as ToolId);
+                      if (val) void handleSwitchTool(val as ToolId);
                     }}
                     width="100%"
                   />
@@ -472,38 +587,25 @@ export function App() {
 
               <Divider variant="subtle" />
 
-              {/* Output Action Banner */}
+              {/* Output Action & PDF Piping Card */}
               {output && (
-                <Banner
-                  status="success"
-                  title={`${output.filename} (${formatBytes(output.bytes.length)})`}
-                  description={output.message}
-                  endContent={
-                    <HStack gap={2} vAlign="center" wrap="wrap">
-                      {output.mimeType === 'application/pdf' && (
-                        <HStack gap={1.5} vAlign="center">
-                          <div className="w-52">
-                            <Selector
-                              label="Next tool"
-                              isLabelHidden
-                              size="sm"
-                              options={chainOptions}
-                              value={chainTarget}
-                              onChange={(val: string | null) => {
-                                if (val) setChainTarget(val as ToolId);
-                              }}
-                              width="100%"
-                            />
-                          </div>
-                          <Button
-                            label="Chain"
-                            variant="secondary"
-                            size="sm"
-                            icon={<ArrowRightLeft className="w-3.5 h-3.5" />}
-                            onClick={handleChainOutput}
-                          />
-                        </HStack>
-                      )}
+                <Card padding={4} elevation="low">
+                  <VStack gap={3}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <HStack gap={2} vAlign="center" wrap="wrap">
+                        <Badge variant="green" label="Ready" />
+                        <VStack gap={0}>
+                          <Text size="sm" weight="semibold">
+                            {output.filename} ({formatBytes(output.bytes.length)})
+                          </Text>
+                          {output.message && (
+                            <Text type="supporting" size="xsm" color="secondary">
+                              {output.message}
+                            </Text>
+                          )}
+                        </VStack>
+                      </HStack>
+
                       <Button
                         label="Download"
                         variant="primary"
@@ -511,9 +613,71 @@ export function App() {
                         icon={<Download className="w-4 h-4" />}
                         onClick={() => downloadBytes(output.bytes, output.filename, output.mimeType)}
                       />
-                    </HStack>
-                  }
-                />
+                    </div>
+
+                    {output.mimeType === 'application/pdf' && (
+                      <>
+                        <Divider variant="subtle" />
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                          <HStack gap={1.5} vAlign="center" wrap="wrap">
+                            <Text size="xsm" weight="medium" color="secondary">
+                              Pipe this PDF to:
+                            </Text>
+                            {activeTool.id !== 'edit-pdf' && (
+                              <Button
+                                label="Edit PDF"
+                                variant="secondary"
+                                size="sm"
+                                icon={<PenLine className="w-3.5 h-3.5" />}
+                                onClick={() => void handleChainOutput('edit-pdf')}
+                              />
+                            )}
+                            {activeTool.id !== 'sign-pdf' && (
+                              <Button
+                                label="Sign PDF"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void handleChainOutput('sign-pdf')}
+                              />
+                            )}
+                            {activeTool.id !== 'compress' && (
+                              <Button
+                                label="Compress"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void handleChainOutput('compress')}
+                              />
+                            )}
+                          </HStack>
+
+                          <HStack gap={1.5} vAlign="center">
+                            <div className="w-56">
+                              <Selector
+                                label="Pipe PDF to any tool"
+                                isLabelHidden
+                                size="sm"
+                                hasSearch
+                                options={chainOptions}
+                                value={chainTarget}
+                                onChange={(val: string | null) => {
+                                  if (val) setChainTarget(val as ToolId);
+                                }}
+                                width="100%"
+                              />
+                            </div>
+                            <Button
+                              label="Pipe PDF"
+                              variant="secondary"
+                              size="sm"
+                              icon={<ArrowRightLeft className="w-3.5 h-3.5" />}
+                              onClick={() => void handleChainOutput()}
+                            />
+                          </HStack>
+                        </div>
+                      </>
+                    )}
+                  </VStack>
+                </Card>
               )}
 
               {/* Render Active Tool Panel */}
@@ -521,8 +685,9 @@ export function App() {
                 <AiChatTool
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
@@ -530,8 +695,9 @@ export function App() {
                 <WebRtcShareTool
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
@@ -539,8 +705,9 @@ export function App() {
                 <LiteParseTool
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
@@ -548,8 +715,9 @@ export function App() {
                 <OxideTools
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
@@ -557,8 +725,9 @@ export function App() {
                 <OrganizeTools
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
@@ -566,8 +735,9 @@ export function App() {
                 <CreativeTools
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
@@ -575,8 +745,9 @@ export function App() {
                 <EditAndStampTools
                   key={activeTool.id}
                   toolId={activeTool.id}
-                  initialFile={carriedFile}
-                  onOutputReady={setOutput}
+                  initialFile={workspaceFile}
+                  onOutputReady={handleOutputReady}
+                  onFileChange={persistWorkspaceFile}
                   onSwitchTool={openTool}
                   output={output}
                 />
